@@ -1216,7 +1216,7 @@ fn desired_replica_state_supplies_and_releases_pre_enrolled_cells() {
 
     replace_target_desired_state(
         &admin_database_url,
-        5,
+        3,
         0,
         [TARGET_CELL, SECOND_TARGET_CELL],
         "supply-scale-down",
