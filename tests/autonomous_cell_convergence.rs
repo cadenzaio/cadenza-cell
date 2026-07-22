@@ -82,7 +82,26 @@ const ACTOR_OUTCOME_ROLE: &str = "cadenza_actor_outcome_proof";
 const ACTOR_OUTCOME_PASSWORD: &str = "ActorOutcomeProofPassword00000000000001";
 const RUNSC: &str = "/usr/local/libexec/cadenza/runsc";
 const LAUNCHER_CONFIG: &str = "/etc/cadenza/launcher-v0.json";
-const PROOF_CONVERGENCE_TIMEOUT: Duration = Duration::from_secs(180);
+const DEFAULT_PROOF_CONVERGENCE_TIMEOUT_SECONDS: u64 = 180;
+const MAXIMUM_PROOF_CONVERGENCE_TIMEOUT_SECONDS: u64 = 900;
+
+#[test]
+fn proof_convergence_timeout_is_explicitly_bounded() {
+    assert_eq!(
+        parse_proof_convergence_timeout(None),
+        Duration::from_secs(180)
+    );
+    assert_eq!(
+        parse_proof_convergence_timeout(Some("600")),
+        Duration::from_secs(600)
+    );
+    for invalid in ["invalid", "179", "901"] {
+        assert!(
+            std::panic::catch_unwind(|| parse_proof_convergence_timeout(Some(invalid)))
+                .is_err()
+        );
+    }
+}
 
 #[test]
 #[ignore = "requires the approved root Linux gVisor proof environment"]
@@ -3724,6 +3743,28 @@ fn required_env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is required"))
 }
 
+fn proof_convergence_timeout() -> Duration {
+    let value = std::env::var("CADENZA_PROOF_CONVERGENCE_TIMEOUT_SECONDS").ok();
+    parse_proof_convergence_timeout(value.as_deref())
+}
+
+fn parse_proof_convergence_timeout(value: Option<&str>) -> Duration {
+    let seconds = value
+        .map(|value| {
+            value.parse::<u64>().unwrap_or_else(|_| {
+                panic!("CADENZA_PROOF_CONVERGENCE_TIMEOUT_SECONDS must be an integer")
+            })
+        })
+        .unwrap_or(DEFAULT_PROOF_CONVERGENCE_TIMEOUT_SECONDS);
+    assert!(
+        (DEFAULT_PROOF_CONVERGENCE_TIMEOUT_SECONDS
+            ..=MAXIMUM_PROOF_CONVERGENCE_TIMEOUT_SECONDS)
+            .contains(&seconds),
+        "CADENZA_PROOF_CONVERGENCE_TIMEOUT_SECONDS must be between {DEFAULT_PROOF_CONVERGENCE_TIMEOUT_SECONDS} and {MAXIMUM_PROOF_CONVERGENCE_TIMEOUT_SECONDS}"
+    );
+    Duration::from_secs(seconds)
+}
+
 fn cargo_binary(compile_time_path: Option<&str>, binary_name: &str) -> PathBuf {
     compile_time_path.map(PathBuf::from).unwrap_or_else(|| {
         std::env::current_exe()
@@ -3796,7 +3837,7 @@ fn wait_for_ready_members(
     expected: usize,
     diagnostics: &[&Path],
 ) -> BTreeMap<(String, String), String> {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let mut client = Client::connect(database_url, NoTls).unwrap();
         let rows = client
@@ -3835,7 +3876,7 @@ fn wait_for_ready_member_on_cell(
     cell_key: &str,
     diagnostics: &[&Path],
 ) -> String {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let chamber_key = Client::connect(database_url, NoTls)
             .unwrap()
@@ -3865,7 +3906,7 @@ fn wait_for_ledger_generation(
     cell_generation_key: &str,
     diagnostics: &[&Path],
 ) {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let row = Client::connect(database_url, NoTls)
             .unwrap()
@@ -3931,7 +3972,7 @@ fn wait_for_restarted_ready_members(
     expected: usize,
     diagnostics: &[&Path],
 ) -> BTreeMap<(String, String), String> {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let mut client = Client::connect(database_url, NoTls).unwrap();
         let rows = client
@@ -3978,7 +4019,7 @@ fn wait_for_stem_recovery_owner(
     expected_epoch: i64,
     diagnostics: &[&Path],
 ) {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let row = Client::connect(database_url, NoTls)
             .unwrap()
@@ -4072,7 +4113,7 @@ fn wait_for_member_status(
     status: &str,
     diagnostics: &[&Path],
 ) -> String {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let mut client = Client::connect(database_url, NoTls).unwrap();
         if let Some(row) = client
@@ -4173,7 +4214,7 @@ fn wait_for_actor_evidence(
     event_type: &str,
     diagnostics: &[&Path],
 ) {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let count = Client::connect(database_url, NoTls)
             .unwrap()
@@ -4285,7 +4326,7 @@ fn wait_for_current_generation(database_url: &str, cell_key: &str, generation_ke
 }
 
 fn wait_for_supply_provider_generation(database_url: &str, epoch: i64) {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let ready = Client::connect(database_url, NoTls)
             .unwrap()
@@ -4311,7 +4352,7 @@ fn wait_for_supply_cell_generations(
     database_url: &str,
     cell_keys: &[&str],
 ) -> BTreeMap<String, String> {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let rows = Client::connect(database_url, NoTls)
             .unwrap()
@@ -4340,7 +4381,7 @@ fn wait_for_replaced_supply_cell_generations(
     cell_keys: &[&str],
     previous: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let current = Client::connect(database_url, NoTls)
             .unwrap()
@@ -4369,7 +4410,7 @@ fn wait_for_replaced_supply_cell_generations(
 }
 
 fn wait_for_supply_profiles_dormant(database_url: &str, cell_keys: &[&str]) {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let count = Client::connect(database_url, NoTls)
             .unwrap()
@@ -4521,7 +4562,7 @@ fn reconciliation_plan_count(database_url: &str) -> i64 {
 }
 
 fn wait_for_reconciliation_quiescence(database_url: &str) {
-    let deadline = std::time::Instant::now() + PROOF_CONVERGENCE_TIMEOUT;
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
     while std::time::Instant::now() < deadline {
         let quiescent = Client::connect(database_url, NoTls)
             .unwrap()
