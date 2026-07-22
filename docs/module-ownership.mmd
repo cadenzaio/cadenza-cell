@@ -1,0 +1,27 @@
+flowchart TB
+  identity["Enrollment, generation and current authority"]
+  host["Cell host lifecycle and convergence"]
+  containment["Launcher, activation issuer and containment"]
+  chamber["Chamber process and protocol custody"]
+  routing["Local routing and authenticated peer transport"]
+  providers["Literal reconciliation, supply, evidence and actor providers"]
+  actor["Actor owner resolution and residency coordination"]
+  evidence["Signed journal, processing and durable custody"]
+
+  identity ==> host
+  host --> containment
+  host --> chamber
+  host --> routing
+  host --> providers
+  routing --> actor
+  providers --> actor
+  chamber ==> evidence
+  routing ==> evidence
+  actor ==> evidence
+
+  classDef authority fill:#fff2cc,stroke:#8a6d1d,color:#172026;
+  classDef trusted fill:#dcecff,stroke:#285f8f,color:#172026;
+  classDef evidenceRole fill:#dff5f2,stroke:#26756b,color:#172026;
+  class identity authority;
+  class host,containment,chamber,routing,providers,actor trusted;
+  class evidence evidenceRole;

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cadenza.io/contracts/cell/launcher-service-v0.schema.json",
+  "title": "Cadenza Cell Launcher Service V0",
+  "oneOf": [
+    {"$ref": "#/$defs/config"},
+    {"$ref": "#/$defs/authorization"},
+    {"$ref": "#/$defs/command"},
+    {"$ref": "#/$defs/response"}
+  ],
+  "$defs": {
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract", "version", "cell_uid", "cell_gid", "cell_public_key",
+        "maximum_request_bytes", "maximum_active_chambers", "maximum_custody_ms"
+      ],
+      "properties": {
+        "contract": {"const": "cadenza.launcher-service-config"},
+        "version": {"const": "0.1.0"},
+        "cell_uid": {"type": "integer", "minimum": 1},
+        "cell_gid": {"type": "integer", "minimum": 1},
+        "cell_public_key": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["public_key_ref", "algorithm", "public_key_spki_base64"],
+          "properties": {
+            "public_key_ref": {"$ref": "#/$defs/identity"},
+            "algorithm": {"const": "ed25519"},
+            "public_key_spki_base64": {"type": "string", "minLength": 1}
+          }
+        },
+        "maximum_request_bytes": {
+          "type": "integer", "minimum": 1, "maximum": 16777216
+        },
+        "maximum_active_chambers": {
+          "type": "integer", "minimum": 1, "maximum": 256
+        },
+        "maximum_custody_ms": {
+          "type": "integer", "minimum": 1, "maximum": 900000
+        }
+      }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract", "version", "cell_public_key_ref", "custody_deadline_unix_ms",
+        "plan", "signature_algorithm", "signature_base64"
+      ],
+      "properties": {
+        "contract": {"const": "cadenza.launcher-authorization"},
+        "version": {"const": "0.1.0"},
+        "cell_public_key_ref": {"$ref": "#/$defs/identity"},
+        "custody_deadline_unix_ms": {"type": "integer", "minimum": 1},
+        "plan": {"type": "object"},
+        "signature_algorithm": {"const": "ed25519"},
+        "signature_base64": {"type": "string", "pattern": "^base64:"}
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "payload"],
+      "properties": {
+        "command": {"enum": ["launch", "status", "stop"]},
+        "payload": {"type": "object"}
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["response", "payload"],
+      "properties": {
+        "response": {"enum": ["launched", "status", "stopped", "failure"]},
+        "payload": {"type": "object"}
+      }
+    }
+  }
+}

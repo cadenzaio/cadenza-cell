@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cadenza.io/contracts/cell/peer-transport-v0.schema.json",
+  "title": "Cadenza Cell Peer Transport V0",
+  "oneOf": [
+    {"$ref": "#/$defs/control"},
+    {"$ref": "#/$defs/execution"},
+    {"$ref": "#/$defs/result"},
+    {"$ref": "#/$defs/failure"}
+  ],
+  "$defs": {
+    "identity": {"type": "string", "minLength": 1, "maxLength": 512},
+    "distributionExecutionKey": {"type": "string", "pattern": "^distribution-execution\\.[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "transportAttemptKey": {"type": "string", "pattern": "^transport-attempt\\.[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message", "payload"],
+      "properties": {
+        "message": {"const": "control"},
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["contract", "version", "phase", "session_key", "envelope_key", "source_environment_key", "source_cell_key", "source_cell_generation_key", "target_cell_key", "target_cell_generation_key", "nonce", "response_to_nonce", "issued_at_unix_ms", "expires_at_unix_ms", "transport_public_key_ref", "signature"],
+          "properties": {
+            "contract": {"const": "cadenza.cell-peer-control"},
+            "version": {"const": "0.1.0"},
+            "phase": {"enum": ["open", "opened", "accepted", "proceed"]},
+            "session_key": {"$ref": "#/$defs/identity"},
+            "envelope_key": {"type": ["string", "null"], "minLength": 1, "maxLength": 512},
+            "source_environment_key": {"$ref": "#/$defs/identity"},
+            "source_cell_key": {"$ref": "#/$defs/identity"},
+            "source_cell_generation_key": {"$ref": "#/$defs/identity"},
+            "target_cell_key": {"$ref": "#/$defs/identity"},
+            "target_cell_generation_key": {"$ref": "#/$defs/identity"},
+            "nonce": {"$ref": "#/$defs/identity"},
+            "response_to_nonce": {"type": ["string", "null"], "minLength": 1, "maxLength": 512},
+            "issued_at_unix_ms": {"type": "integer", "minimum": 1},
+            "expires_at_unix_ms": {"type": "integer", "minimum": 1},
+            "transport_public_key_ref": {"$ref": "#/$defs/identity"},
+            "signature": {"type": "string", "pattern": "^base64:"}
+          }
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message", "payload"],
+      "properties": {
+        "message": {"const": "execution"},
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["contract", "version", "session_key", "envelope_key", "source_environment_key", "source_cell_key", "source_cell_generation_key", "target_cell_key", "target_cell_generation_key", "distribution_execution_key", "transport_attempt_key", "issued_at_unix_ms", "expires_at_unix_ms", "transport_public_key_ref", "payload", "signature"],
+          "properties": {
+            "contract": {"const": "cadenza.cell-peer-execution"},
+            "version": {"const": "0.1.0"},
+            "session_key": {"$ref": "#/$defs/identity"},
+            "envelope_key": {"$ref": "#/$defs/identity"},
+            "source_environment_key": {"$ref": "#/$defs/identity"},
+            "source_cell_key": {"$ref": "#/$defs/identity"},
+            "source_cell_generation_key": {"$ref": "#/$defs/identity"},
+            "target_cell_key": {"$ref": "#/$defs/identity"},
+            "target_cell_generation_key": {"$ref": "#/$defs/identity"},
+            "distribution_execution_key": {"$ref": "#/$defs/distributionExecutionKey"},
+            "transport_attempt_key": {"$ref": "#/$defs/transportAttemptKey"},
+            "issued_at_unix_ms": {"type": "integer", "minimum": 1},
+            "expires_at_unix_ms": {"type": "integer", "minimum": 1},
+            "transport_public_key_ref": {"$ref": "#/$defs/identity"},
+            "payload": {"$ref": "#/$defs/executionPayload"},
+            "signature": {"type": "string", "pattern": "^base64:"}
+          }
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message", "payload"],
+      "properties": {
+        "message": {"const": "result"},
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["contract", "version", "session_key", "envelope_key", "source_cell_key", "source_cell_generation_key", "target_cell_key", "target_cell_generation_key", "transport_public_key_ref", "result", "signature"],
+          "properties": {
+            "contract": {"const": "cadenza.cell-peer-result"},
+            "version": {"const": "0.1.0"},
+            "session_key": {"$ref": "#/$defs/identity"},
+            "envelope_key": {"$ref": "#/$defs/identity"},
+            "source_cell_key": {"$ref": "#/$defs/identity"},
+            "source_cell_generation_key": {"$ref": "#/$defs/identity"},
+            "target_cell_key": {"$ref": "#/$defs/identity"},
+            "target_cell_generation_key": {"$ref": "#/$defs/identity"},
+            "transport_public_key_ref": {"$ref": "#/$defs/identity"},
+            "result": {"$ref": "#/$defs/executionResult"},
+            "signature": {"type": "string", "pattern": "^base64:"}
+          }
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message", "payload"],
+      "properties": {
+        "message": {"const": "failure"},
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message", "execution_started"],
+          "properties": {
+            "code": {"type": "string", "minLength": 1, "maxLength": 128},
+            "message": {"type": "string", "minLength": 1, "maxLength": 2048},
+            "execution_started": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "executionPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation", "decision", "request"],
+      "properties": {
+        "operation": {"enum": ["delegate", "signal"]},
+        "decision": {"type": "object"},
+        "request": {"type": "object"}
+      }
+    },
+    "executionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation", "outcome"],
+      "properties": {
+        "operation": {"enum": ["delegation", "signal"]},
+        "outcome": {"type": "object"}
+      }
+    }
+  }
+}

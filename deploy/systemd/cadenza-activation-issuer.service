@@ -1,0 +1,33 @@
+[Unit]
+Description=Cadenza operational activation issuer
+Documentation=file:/usr/share/doc/cadenza-cell/activation-issuer-service.md
+Requires=cadenza-activation-issuer.socket
+After=cadenza-activation-issuer.socket postgresql.service
+ConditionFileIsExecutable=/usr/local/libexec/cadenza/cadenza-activation-issuer
+ConditionFileNotEmpty=/etc/cadenza/activation-issuer-v0.json
+ConditionFileNotEmpty=/etc/cadenza/activation-issuer-v0.pk8
+ConditionFileNotEmpty=/etc/cadenza/activation-issuer-database.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/cadenza/cadenza-activation-issuer serve --listener-fd 3 --config-fd 4 --private-key-fd 5 --database-credential-fd 6
+User=cadenza-activation-issuer
+Group=cadenza-activation-issuer
+UMask=0077
+OpenFile=/etc/cadenza/activation-issuer-v0.json
+OpenFile=/etc/cadenza/activation-issuer-v0.pk8
+OpenFile=/etc/cadenza/activation-issuer-database.conf
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

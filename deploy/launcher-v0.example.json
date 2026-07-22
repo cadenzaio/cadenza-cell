@@ -1,0 +1,1 @@
+{"cell_gid":1000,"cell_public_key":{"algorithm":"ed25519","public_key_ref":"keyref://replace-with-enrolled-cell-key","public_key_spki_base64":"replace-with-base64-spki"},"cell_uid":1000,"contract":"cadenza.launcher-service-config","maximum_active_chambers":8,"maximum_custody_ms":900000,"maximum_request_bytes":1048576,"version":"0.1.0"}

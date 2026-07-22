@@ -1,0 +1,28 @@
+[Unit]
+Description=Cadenza cell privileged launcher
+Documentation=file:/usr/share/doc/cadenza-cell/launcher-service.md
+Requires=cadenza-cell-launcher.socket
+After=cadenza-cell-launcher.socket
+ConditionFileIsExecutable=/usr/local/libexec/cadenza/cadenza-cell-launcher
+ConditionFileIsExecutable=/usr/local/libexec/cadenza/runsc
+ConditionPathIsReadWrite=/sys/fs/cgroup
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/cadenza/cadenza-cell-launcher serve --socket-fd 3
+User=root
+Group=root
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+LockPersonality=true
+KillMode=mixed
+TimeoutStopSec=15s
+RuntimeDirectory=cadenza
+RuntimeDirectoryMode=0755
+StateDirectory=cadenza
+StateDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target

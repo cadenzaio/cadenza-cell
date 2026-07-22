@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cadenza.io/contracts/cell/containment-plan-v0.schema.json",
+  "title": "Cadenza Cell Containment Plan V0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract", "version", "profile", "profile_digest", "plan_digest",
+    "bundle_id", "oci", "measurement"
+  ],
+  "properties": {
+    "contract": {"const": "cadenza.containment-plan"},
+    "version": {"const": "0.1.0"},
+    "profile": {"enum": ["trusted_control_v0", "source_isolated_v0"]},
+    "profile_digest": {"$ref": "#/$defs/digest"},
+    "plan_digest": {"$ref": "#/$defs/digest"},
+    "bundle_id": {"type": "string", "minLength": 1},
+    "oci": {
+      "type": "object",
+      "required": ["ociVersion", "process", "root", "hostname", "mounts", "linux", "annotations"]
+    },
+    "measurement": {"type": "object"}
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"}
+  }
+}

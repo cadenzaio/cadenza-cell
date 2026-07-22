@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Usage and design discussions
+    url: https://github.com/cadenzaio/cadenza-cell/discussions
+    about: Ask questions or discuss ideas that are not yet bounded proposals.
+  - name: Private security report
+    url: https://github.com/cadenzaio/cadenza-cell/security/advisories/new
+    about: Report suspected vulnerabilities privately.

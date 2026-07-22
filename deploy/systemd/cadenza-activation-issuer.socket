@@ -1,0 +1,13 @@
+[Unit]
+Description=Cadenza operational activation issuer socket
+
+[Socket]
+ListenStream=/run/cadenza/activation-issuer.sock
+SocketMode=0660
+SocketUser=cadenza-activation-issuer
+SocketGroup=cadenza-cell
+DirectoryMode=0755
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,36 @@
+[package]
+name = "cadenza-cell"
+version = "0.1.0-rc.1"
+edition = "2021"
+rust-version = "1.97"
+description = "Trusted containment and chamber hosting substrate for Cadenza"
+license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/cadenzaio/cadenza-cell"
+include = [
+    "/src/**",
+    "/contracts/**",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/LICENSE",
+]
+
+[dependencies]
+base64 = "0.22"
+cadenza-chamber = { version = "0.1.0-rc.1", path = "../cadenza-chamber" }
+ed25519-dalek = { version = "2.2", default-features = false, features = ["pkcs8", "std", "zeroize"] }
+fallible-iterator = "0.2"
+getrandom = "0.3"
+hex = "0.4"
+libc = "0.2"
+postgres = { version = "0.19.14", features = ["with-serde_json-1"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+x509-parser = "0.18"
+
+[dev-dependencies]
+rcgen = { version = "0.14", features = ["crypto", "pem", "ring"] }

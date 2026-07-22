@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cadenza.io/contracts/cell/activation-issuer-service-v0.schema.json",
+  "title": "Cadenza Activation Issuer Service Config V0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "version",
+    "environment_key",
+    "issuer_key_id",
+    "issuer_public_key_digest",
+    "issuer_public_key",
+    "service_uid",
+    "allowed_cell_uid",
+    "maximum_request_bytes",
+    "maximum_active_sessions"
+  ],
+  "properties": {
+    "contract": {"const": "cadenza.activation-issuer-service-config"},
+    "version": {"const": "0.1.0"},
+    "environment_key": {"type": "string", "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"},
+    "issuer_key_id": {"type": "string", "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"},
+    "issuer_public_key_digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+    "issuer_public_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["public_key_ref", "algorithm", "public_key_spki_base64"],
+      "properties": {
+        "public_key_ref": {"type": "string", "minLength": 1, "maxLength": 512},
+        "algorithm": {"const": "ed25519"},
+        "public_key_spki_base64": {"type": "string", "minLength": 1, "maxLength": 4096}
+      }
+    },
+    "service_uid": {"type": "integer", "minimum": 1},
+    "allowed_cell_uid": {"type": "integer", "minimum": 1},
+    "maximum_request_bytes": {"type": "integer", "minimum": 1, "maximum": 16777216},
+    "maximum_active_sessions": {"type": "integer", "minimum": 1, "maximum": 256}
+  }
+}
