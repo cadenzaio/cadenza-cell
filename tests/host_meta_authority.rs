@@ -569,7 +569,7 @@ fn signal_routes_allow_same_lane_and_business_to_meta_support() {
 #[test]
 fn fixture_projection_digest_matches_the_neutral_authority() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../docs/contracts/local-orchestration/fixtures/v0-local-orchestration.json"
+        "../contracts/fixtures/local-orchestration-v0.json"
     ))
     .unwrap();
     let projection: cadenza_cell::ChamberAuthorityProjection =
