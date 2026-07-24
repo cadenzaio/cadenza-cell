@@ -1,14 +1,13 @@
 use std::collections::BTreeSet;
 
 use cadenza_cell::{
-    convergence_projection_digest, retry_delay_ms, source_basis_digest,
-    CellConvergenceEngine, CellConvergenceProjection, CellGenerationLifecycle,
-    ConvergenceAssignment, ConvergenceAuthority, ConvergenceCell, ConvergenceEffect,
-    ConvergenceMember, ConvergenceRouteGroup, ConvergenceRouteMember,
-    InstalledRouteCatalog, LocalGenerationObservation, LocalMemberInventory,
-    LocalMemberState, LocalResidencyObservation, LocalRuntimeInventory,
-    MaterializationAuthority, ResidencyStatus, RetryDeadline, RouteInstallKind,
-    MAXIMUM_LOCAL_MEMBERS, MAXIMUM_ROUTE_GROUPS,
+    convergence_projection_digest, source_basis_digest, CellConvergenceEngine,
+    CellConvergenceProjection, CellGenerationLifecycle, ConvergenceAssignment,
+    ConvergenceAuthority, ConvergenceCell, ConvergenceEffect, ConvergenceMember,
+    ConvergenceRouteGroup, ConvergenceRouteMember, InstalledRouteCatalog,
+    LocalGenerationObservation, LocalMemberInventory, LocalMemberState,
+    LocalResidencyObservation, LocalRuntimeInventory, MaterializationAuthority,
+    ResidencyStatus, RouteInstallKind, MAXIMUM_LOCAL_MEMBERS, MAXIMUM_ROUTE_GROUPS,
 };
 use cadenza_chamber::{canonical_sha256, ChamberLane};
 use serde_json::json;
@@ -139,7 +138,6 @@ fn local_member(
         activation_grant_key: None,
         projection_acknowledged: false,
         residency: None,
-        retry: None,
     }
 }
 
@@ -512,48 +510,68 @@ fn validity_only_route_refresh_preserves_local_epoch() {
 }
 
 #[test]
-fn retry_wait_does_not_block_independent_member_progress() {
-    let first = assignment(1, 1);
-    let second = assignment(2, 1);
-    let current_projection = projection(vec![first.clone(), second.clone()]);
-    let authority = ConvergenceAuthority::Current(Box::new(current_projection));
-    let mut failed = local_member(&first, LocalMemberState::FailedWaitingRetry);
-    failed.chamber_key = Some("chamber.failed".to_owned());
-    failed.activation_grant_key = Some("activation-grant.failed".to_owned());
-    failed.retry = Some(RetryDeadline {
-        attempt: 1,
-        retry_at_unix_ms: NOW + 1_000,
-    });
+fn withdrawn_pre_ready_activation_follows_exact_local_custody() {
+    let assignment = assignment(1, 1);
+    let authority = ConvergenceAuthority::Current(Box::new(projection(Vec::new())));
     let mut inventory = inventory();
-    inventory.members = vec![failed];
-    inventory.generation_observation = Some(generation_observation(1, empty_digest()));
+    inventory.generation_observation = Some(generation_observation(0, empty_digest()));
     inventory.installed_routes = Some(installed_empty());
 
-    let effect = CellConvergenceEngine
-        .decide(&authority, &inventory, NOW)
-        .unwrap();
-    assert!(
-        matches!(
-            effect,
-            Some(ConvergenceEffect::RequestActivationGrant { ref member })
-                if member.replica_key == second.replica_key
-        ),
-        "unexpected effect: {effect:?}"
-    );
-
-    let one_member_authority =
-        ConvergenceAuthority::Current(Box::new(projection(vec![first])));
+    let mut pending = local_member(&assignment, LocalMemberState::GrantPending);
+    pending.activation_grant_key = Some("activation-grant.pending".to_owned());
+    inventory.members = vec![pending];
     assert_eq!(
         CellConvergenceEngine
-            .decide(&one_member_authority, &inventory, NOW)
+            .decide(&authority, &inventory, NOW)
             .unwrap(),
-        Some(ConvergenceEffect::Wait {
-            until_unix_ms: NOW + 1_000,
+        Some(ConvergenceEffect::CancelPendingActivation {
+            replica_key: assignment.replica_key.clone(),
+            assignment_epoch: assignment.assignment_epoch,
+            slice_key: assignment.members[0].slice_key.clone(),
         })
     );
+
+    let mut prepared = local_member(&assignment, LocalMemberState::Materializing);
+    prepared.chamber_key = Some("chamber.prepared".to_owned());
+    prepared.activation_grant_key = Some("activation-grant.prepared".to_owned());
+    inventory.members = vec![prepared];
+    inventory.generation_observation = Some(generation_observation(1, empty_digest()));
     assert_eq!(
-        [retry_delay_ms(0), retry_delay_ms(1), retry_delay_ms(8)],
-        [250, 1_000, 5_000]
+        CellConvergenceEngine
+            .decide(&authority, &inventory, NOW)
+            .unwrap(),
+        Some(ConvergenceEffect::CancelPreparedActivation {
+            replica_key: assignment.replica_key.clone(),
+            assignment_epoch: assignment.assignment_epoch,
+            slice_key: assignment.members[0].slice_key.clone(),
+            chamber_key: "chamber.prepared".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn stopped_member_is_forgotten_only_after_stopped_residency() {
+    let assignment = assignment(1, 1);
+    let authority = ConvergenceAuthority::Current(Box::new(projection(Vec::new())));
+    let mut stopped = local_member(&assignment, LocalMemberState::Stopped);
+    stopped.residency = Some(LocalResidencyObservation {
+        status: ResidencyStatus::Stopped,
+        expires_at_unix_ms: NOW + 50_000,
+    });
+    let mut inventory = inventory();
+    inventory.members = vec![stopped];
+    inventory.generation_observation = Some(generation_observation(0, empty_digest()));
+    inventory.installed_routes = Some(installed_empty());
+
+    assert_eq!(
+        CellConvergenceEngine
+            .decide(&authority, &inventory, NOW)
+            .unwrap(),
+        Some(ConvergenceEffect::ForgetStoppedMember {
+            replica_key: assignment.replica_key,
+            assignment_epoch: assignment.assignment_epoch,
+            slice_key: assignment.members[0].slice_key.clone(),
+        })
     );
 }
 

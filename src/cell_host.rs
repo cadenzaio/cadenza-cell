@@ -34,6 +34,7 @@ use crate::{
 const HOST_CONTRACT: &str = "cadenza.cell-host-config";
 const HOST_VERSION: &str = "0.1.0";
 const CONTROL_CONTRACT: &str = "cadenza.cell-host-control";
+pub(crate) const CELL_HOST_CUSTODY_PENDING_CODE: &str = "CustodyPending";
 const MAXIMUM_CONFIG_BYTES: u64 = 1_048_576;
 const MAXIMUM_CERTIFICATE_BYTES: u64 = 65_536;
 const MAXIMUM_PRIVATE_KEY_BYTES: u64 = 16_384;
@@ -812,6 +813,21 @@ pub fn serve_cell_host(host: CellHostDescriptors) -> Result<(), CellError> {
                         }
                         continue;
                     }
+                    if !convergence.is_empty() {
+                        next_convergence_attempt = Instant::now();
+                        write_control_frame(
+                            &mut control,
+                            &CellHostStatus::LifecycleRejected {
+                                contract: CONTROL_CONTRACT.to_owned(),
+                                version: HOST_VERSION.to_owned(),
+                                cell_generation_key,
+                                directive_key,
+                                directive_epoch,
+                                code: CELL_HOST_CUSTODY_PENDING_CODE.to_owned(),
+                            },
+                        )?;
+                        continue;
+                    }
                     publish_cell_lifecycle(
                         CellGenerationLifecycle::Draining,
                         &mut convergence,
@@ -1160,9 +1176,6 @@ fn run_convergence_pass(
         let Some(effect) = runtime.decide(&authority, now_unix_ms)? else {
             return Ok(());
         };
-        if matches!(effect, crate::ConvergenceEffect::Wait { .. }) {
-            return Ok(());
-        }
         runtime.execute(
             effect,
             now_unix_ms,

@@ -105,15 +105,14 @@ pub use contracts::{
     OciUser, MAXIMUM_CHAMBER_CONTAINMENT_LIFETIME_MS,
 };
 pub use convergence::{
-    convergence_projection_digest, retry_delay_ms, source_basis_digest,
-    AuthoritativeResidency, CellConvergenceEngine, CellConvergenceProjection,
-    CellGenerationLifecycle, CellGenerationObservation,
-    CellGenerationObservationAttestation, ConvergenceAssignment, ConvergenceAuthority,
-    ConvergenceCell, ConvergenceEffect, ConvergenceMember, ConvergenceRouteGroup,
-    ConvergenceRouteMember, DesiredMember, InstalledRouteCatalog,
-    LocalGenerationObservation, LocalMemberInventory, LocalMemberState,
-    LocalResidencyObservation, LocalRuntimeInventory, MaterializationAuthority,
-    ResidencyStatus, RetryDeadline, RouteInstallKind, AUTHORITY_TTL_MS,
+    convergence_projection_digest, source_basis_digest, AuthoritativeResidency,
+    CellConvergenceEngine, CellConvergenceProjection, CellGenerationLifecycle,
+    CellGenerationObservation, CellGenerationObservationAttestation,
+    ConvergenceAssignment, ConvergenceAuthority, ConvergenceCell, ConvergenceEffect,
+    ConvergenceMember, ConvergenceRouteGroup, ConvergenceRouteMember, DesiredMember,
+    InstalledRouteCatalog, LocalGenerationObservation, LocalMemberInventory,
+    LocalMemberState, LocalResidencyObservation, LocalRuntimeInventory,
+    MaterializationAuthority, ResidencyStatus, RouteInstallKind, AUTHORITY_TTL_MS,
     MAXIMUM_LOCAL_MEMBERS, MAXIMUM_PROJECTION_BYTES, MAXIMUM_ROUTE_GROUPS,
     MAXIMUM_ROUTE_MEMBERS_PER_GROUP, RENEWAL_LEAD_MS,
 };

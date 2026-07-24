@@ -17,11 +17,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    unix_time_ms, validate_local_profile, validate_provider_authority,
-    validate_supervisor_config, CellError, CellFailureCode, CellHostConfig,
-    CellHostControl, CellHostStatus, CellSupplyObservation, CellSupplySigner,
-    CellSupplySupervisorConfig, LocalCellSupplyProfile, LocalProfileMember,
-    PostgresCellSupplyProvider, SupplyDirectiveProjection,
+    cell_host::CELL_HOST_CUSTODY_PENDING_CODE, unix_time_ms, validate_local_profile,
+    validate_provider_authority, validate_supervisor_config, CellError, CellFailureCode,
+    CellHostConfig, CellHostControl, CellHostStatus, CellSupplyObservation,
+    CellSupplySigner, CellSupplySupervisorConfig, LocalCellSupplyProfile,
+    LocalProfileMember, PostgresCellSupplyProvider, SupplyDirectiveProjection,
     SupplyLifecycleControlAuthority, SupplyProfileAuthority, SupplyProviderAuthority,
     SupplyProviderGenerationObservation, CELL_SUPPLY_OBSERVATION_TTL_MS,
     CELL_SUPPLY_SAFETY_CADENCE_MS, CELL_SUPPLY_VERSION, PROFILE_FILE_NAMES,
@@ -557,6 +557,24 @@ fn reconcile_supply(
                         } if cell_generation_key == cell.generation_key
                             && acknowledged_key == directive_key
                             && acknowledged_epoch == directive_epoch => {}
+                        CellHostStatus::LifecycleRejected {
+                            cell_generation_key,
+                            directive_key: acknowledged_key,
+                            directive_epoch: acknowledged_epoch,
+                            code,
+                            ..
+                        } if retryable_custody_pending(
+                            &cell_generation_key,
+                            &acknowledged_key,
+                            acknowledged_epoch,
+                            &code,
+                            &cell.generation_key,
+                            directive_key,
+                            directive_epoch,
+                        ) =>
+                        {
+                            return Ok(());
+                        }
                         CellHostStatus::LifecycleRejected { code, .. } => {
                             return Err(denied(format!(
                                 "Cell drain was rejected by lifecycle authority: {code}"
@@ -832,6 +850,22 @@ fn publish_supply_state(
             Err(error)
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn retryable_custody_pending(
+    response_generation_key: &str,
+    response_directive_key: &str,
+    response_directive_epoch: u64,
+    response_code: &str,
+    expected_generation_key: &str,
+    expected_directive_key: &str,
+    expected_directive_epoch: u64,
+) -> bool {
+    response_generation_key == expected_generation_key
+        && response_directive_key == expected_directive_key
+        && response_directive_epoch == expected_directive_epoch
+        && response_code == CELL_HOST_CUSTODY_PENDING_CODE
 }
 
 fn launch_cell(
@@ -1513,6 +1547,37 @@ mod tests {
         assert!(!cell_host_arguments().contains(&"--cell-key"));
         assert!(!cell_host_arguments().contains(&"--executable"));
         assert!(!cell_host_arguments().contains(&"--environment"));
+    }
+
+    #[test]
+    fn custody_pending_is_retryable_only_for_the_exact_managed_directive() {
+        assert!(retryable_custody_pending(
+            "cell-generation.local.1",
+            "directive.local.1",
+            7,
+            CELL_HOST_CUSTODY_PENDING_CODE,
+            "cell-generation.local.1",
+            "directive.local.1",
+            7,
+        ));
+        assert!(!retryable_custody_pending(
+            "cell-generation.local.2",
+            "directive.local.1",
+            7,
+            CELL_HOST_CUSTODY_PENDING_CODE,
+            "cell-generation.local.1",
+            "directive.local.1",
+            7,
+        ));
+        assert!(!retryable_custody_pending(
+            "cell-generation.local.1",
+            "directive.local.1",
+            7,
+            "LifecycleInvalid",
+            "cell-generation.local.1",
+            "directive.local.1",
+            7,
+        ));
     }
 
     #[test]
