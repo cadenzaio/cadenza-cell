@@ -1140,17 +1140,29 @@ fn desired_replica_state_supplies_and_releases_pre_enrolled_cells() {
         SOURCE_GENERATION,
         &[&source_host.stderr_path],
     );
-    let supplied = source_host.delegate(
-        "request.inquiry.supply.1",
-        &source_chamber_key,
-        "task.internal.proxy-calculate-total",
+    for invocation_number in 1..=4 {
+        let supplied = source_host.delegate(
+            &format!("request.inquiry.supply.balance.{invocation_number}"),
+            &source_chamber_key,
+            "task.internal.proxy-calculate-total",
+        );
+        assert_eq!(
+            supplied.outcome,
+            DelegationOutcomeKind::Fulfilled,
+            "{supplied:?}"
+        );
+        assert_eq!(
+            supplied.result.unwrap(),
+            json!({"order_id": 7, "total": 42})
+        );
+    }
+    wait_for_balanced_replica_evidence(
+        &admin_database_url,
+        SOURCE_GENERATION,
+        TARGET_CELL,
+        SECOND_TARGET_CELL,
+        &[&source_host.stderr_path],
     );
-    assert_eq!(
-        supplied.outcome,
-        DelegationOutcomeKind::Fulfilled,
-        "{supplied:?}"
-    );
-    assert_eq!(supplied.result.unwrap()["total"], 42);
     assert!(ready.contains_key(&(
         "replica.business.target.0002".to_owned(),
         "slice.business.target.v1".to_owned(),
@@ -3964,6 +3976,65 @@ fn assert_ledger_generation_event(
     assert!(
         count > 0,
         "generation {cell_generation_key} omitted durable {event_type} evidence"
+    );
+}
+
+fn wait_for_balanced_replica_evidence(
+    database_url: &str,
+    source_cell_generation_key: &str,
+    first_target_cell_key: &str,
+    second_target_cell_key: &str,
+    diagnostics: &[&Path],
+) {
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
+    while std::time::Instant::now() < deadline {
+        let rows = Client::connect(database_url, NoTls)
+            .unwrap()
+            .query(
+                "SELECT record->'authority'->>'target_cell_key',
+                        count(*)::bigint,
+                        count(DISTINCT record->'authority'->>'route_member_key')::bigint
+                 FROM cadenza_execution.execution_evidence_record
+                 WHERE environment_key = $1
+                   AND cell_generation_key = $2
+                   AND event_type = 'distribution.completed'
+                   AND record->'authority'->>'operation' = 'delegate'
+                   AND record->'authority'->>'target_cell_key' IN ($3, $4)
+                 GROUP BY record->'authority'->>'target_cell_key'",
+                &[
+                    &ENVIRONMENT,
+                    &source_cell_generation_key,
+                    &first_target_cell_key,
+                    &second_target_cell_key,
+                ],
+            )
+            .unwrap();
+        let counts = rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.get::<_, String>(0),
+                    (row.get::<_, i64>(1), row.get::<_, i64>(2)),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        if [first_target_cell_key, second_target_cell_key]
+            .iter()
+            .all(|cell_key| {
+                counts
+                    .get(*cell_key)
+                    .is_some_and(|(executions, route_members)| {
+                        *executions >= 2 && *route_members == 1
+                    })
+            })
+        {
+            return;
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+    panic!(
+        "source generation {source_cell_generation_key} did not durably prove balanced execution across {first_target_cell_key} and {second_target_cell_key}: {}",
+        read_diagnostics(diagnostics)
     );
 }
 
