@@ -105,10 +105,7 @@ fn proof_convergence_timeout_is_explicitly_bounded() {
 #[ignore = "requires the approved root Linux gVisor proof environment"]
 fn two_real_cells_converge_database_authority_without_lifecycle_commands() {
     assert_eq!(unsafe { libc::geteuid() }, 0, "proof must run as root");
-    let rootfs_staging = PathBuf::from(
-        std::env::var_os("CADENZA_GVISOR_ROOTFS_STAGING")
-            .expect("CADENZA_GVISOR_ROOTFS_STAGING is required"),
-    );
+    let rootfs_staging = PathBuf::from(required_env("CADENZA_GVISOR_ROOTFS_STAGING"));
     let admin_database_url = required_env("CADENZA_TWO_CELL_ADMIN_DATABASE_URL");
     let runtime_database_url = required_env("CADENZA_TWO_CELL_RUNTIME_DATABASE_URL");
     let convergence_database_url =
@@ -800,10 +797,7 @@ fn two_real_cells_converge_database_authority_without_lifecycle_commands() {
 #[ignore = "requires the approved root Linux gVisor proof environment"]
 fn desired_replica_state_supplies_and_releases_pre_enrolled_cells() {
     assert_eq!(unsafe { libc::geteuid() }, 0, "proof must run as root");
-    let rootfs_staging = PathBuf::from(
-        std::env::var_os("CADENZA_GVISOR_ROOTFS_STAGING")
-            .expect("CADENZA_GVISOR_ROOTFS_STAGING is required"),
-    );
+    let rootfs_staging = PathBuf::from(required_env("CADENZA_GVISOR_ROOTFS_STAGING"));
     let admin_database_url = required_env("CADENZA_TWO_CELL_ADMIN_DATABASE_URL");
     let runtime_database_url = required_env("CADENZA_TWO_CELL_RUNTIME_DATABASE_URL");
     let convergence_database_url =
@@ -1282,10 +1276,7 @@ fn desired_replica_state_supplies_and_releases_pre_enrolled_cells() {
 #[ignore = "requires the approved root Linux gVisor proof environment"]
 fn scale_orchestration_survives_stem_loss_and_resupplies_fresh_capacity() {
     assert_eq!(unsafe { libc::geteuid() }, 0, "proof must run as root");
-    let rootfs_staging = PathBuf::from(
-        std::env::var_os("CADENZA_GVISOR_ROOTFS_STAGING")
-            .expect("CADENZA_GVISOR_ROOTFS_STAGING is required"),
-    );
+    let rootfs_staging = PathBuf::from(required_env("CADENZA_GVISOR_ROOTFS_STAGING"));
     let admin_database_url = required_env("CADENZA_TWO_CELL_ADMIN_DATABASE_URL");
     let runtime_database_url = required_env("CADENZA_TWO_CELL_RUNTIME_DATABASE_URL");
     let convergence_database_url =
