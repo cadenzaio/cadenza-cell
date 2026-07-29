@@ -106,7 +106,7 @@ explicitly. See:
 
 ## Release Status
 
-`0.1.0-rc.1` is a distributed-foundation release candidate with no production
+`0.1.0-rc.2` is a distributed-foundation release candidate with no production
 support SLA. Security and containment claims are limited to the documented
 deployment assumptions and measured evidence.
 

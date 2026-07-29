@@ -8,11 +8,12 @@ use std::mem;
 use std::net::{TcpListener, TcpStream};
 use std::ops::{Deref, DerefMut};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::{chown, PermissionsExt};
+use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -73,15 +74,12 @@ const SUPPLY_PROVIDER: &str = "provider.local.cell-supply.1";
 const SUPPLY_PROFILE_ONE: &str = "profile.local.cell-supply.target.1";
 const SUPPLY_PROFILE_TWO: &str = "profile.local.cell-supply.target.2";
 const ACTOR_ASSIGNMENT_ROLE: &str = "cadenza_actor_assignment_proof";
-const ACTOR_ASSIGNMENT_PASSWORD: &str = "ActorAssignmentProofPassword00000000001";
 const ACTOR_HYDRATION_ROLE: &str = "cadenza_actor_hydration_proof";
-const ACTOR_HYDRATION_PASSWORD: &str = "ActorHydrationProofPassword000000000001";
 const ACTOR_COMMIT_ROLE: &str = "cadenza_actor_commit_proof";
-const ACTOR_COMMIT_PASSWORD: &str = "ActorCommitProofPassword000000000000001";
 const ACTOR_OUTCOME_ROLE: &str = "cadenza_actor_outcome_proof";
-const ACTOR_OUTCOME_PASSWORD: &str = "ActorOutcomeProofPassword00000000000001";
 const RUNSC: &str = "/usr/local/libexec/cadenza/runsc";
 const LAUNCHER_CONFIG: &str = "/etc/cadenza/launcher-v0.json";
+const PROOF_CONFIG_ENV: &str = "CADENZA_PRIVILEGED_PROOF_CONFIG";
 const DEFAULT_PROOF_CONVERGENCE_TIMEOUT_SECONDS: u64 = 180;
 const MAXIMUM_PROOF_CONVERGENCE_TIMEOUT_SECONDS: u64 = 900;
 
@@ -107,10 +105,7 @@ fn proof_convergence_timeout_is_explicitly_bounded() {
 #[ignore = "requires the approved root Linux gVisor proof environment"]
 fn two_real_cells_converge_database_authority_without_lifecycle_commands() {
     assert_eq!(unsafe { libc::geteuid() }, 0, "proof must run as root");
-    let rootfs_staging = PathBuf::from(
-        std::env::var_os("CADENZA_GVISOR_ROOTFS_STAGING")
-            .expect("CADENZA_GVISOR_ROOTFS_STAGING is required"),
-    );
+    let rootfs_staging = PathBuf::from(required_env("CADENZA_GVISOR_ROOTFS_STAGING"));
     let admin_database_url = required_env("CADENZA_TWO_CELL_ADMIN_DATABASE_URL");
     let runtime_database_url = required_env("CADENZA_TWO_CELL_RUNTIME_DATABASE_URL");
     let convergence_database_url =
@@ -802,10 +797,7 @@ fn two_real_cells_converge_database_authority_without_lifecycle_commands() {
 #[ignore = "requires the approved root Linux gVisor proof environment"]
 fn desired_replica_state_supplies_and_releases_pre_enrolled_cells() {
     assert_eq!(unsafe { libc::geteuid() }, 0, "proof must run as root");
-    let rootfs_staging = PathBuf::from(
-        std::env::var_os("CADENZA_GVISOR_ROOTFS_STAGING")
-            .expect("CADENZA_GVISOR_ROOTFS_STAGING is required"),
-    );
+    let rootfs_staging = PathBuf::from(required_env("CADENZA_GVISOR_ROOTFS_STAGING"));
     let admin_database_url = required_env("CADENZA_TWO_CELL_ADMIN_DATABASE_URL");
     let runtime_database_url = required_env("CADENZA_TWO_CELL_RUNTIME_DATABASE_URL");
     let convergence_database_url =
@@ -844,15 +836,17 @@ fn desired_replica_state_supplies_and_releases_pre_enrolled_cells() {
         &runtime_password,
     );
     let supply_provider_role = "cadenza_supply_provider_proof";
-    let supply_provider_password = "SupplyProviderProofPassword000000000001";
+    let supply_provider_password =
+        required_env("CADENZA_TWO_CELL_SUPPLY_PROVIDER_PASSWORD");
     let supply_lifecycle_role = "cadenza_supply_lifecycle_proof";
-    let supply_lifecycle_password = "SupplyLifecycleProofPassword00000000001";
+    let supply_lifecycle_password =
+        required_env("CADENZA_TWO_CELL_SUPPLY_LIFECYCLE_PASSWORD");
     let supply_provider_database_url = runtime_database_url
         .replace(&runtime_role, supply_provider_role)
-        .replace(&runtime_password, supply_provider_password);
+        .replace(&runtime_password, &supply_provider_password);
     let supply_lifecycle_database_url = runtime_database_url
         .replace(&runtime_role, supply_lifecycle_role)
-        .replace(&runtime_password, supply_lifecycle_password);
+        .replace(&runtime_password, &supply_lifecycle_password);
     assert_ne!(supply_provider_database_url, runtime_database_url);
     assert_ne!(supply_lifecycle_database_url, runtime_database_url);
 
@@ -1140,17 +1134,29 @@ fn desired_replica_state_supplies_and_releases_pre_enrolled_cells() {
         SOURCE_GENERATION,
         &[&source_host.stderr_path],
     );
-    let supplied = source_host.delegate(
-        "request.inquiry.supply.1",
-        &source_chamber_key,
-        "task.internal.proxy-calculate-total",
+    for invocation_number in 1..=4 {
+        let supplied = source_host.delegate(
+            &format!("request.inquiry.supply.balance.{invocation_number}"),
+            &source_chamber_key,
+            "task.internal.proxy-calculate-total",
+        );
+        assert_eq!(
+            supplied.outcome,
+            DelegationOutcomeKind::Fulfilled,
+            "{supplied:?}"
+        );
+        assert_eq!(
+            supplied.result.unwrap(),
+            json!({"order_id": 7, "total": 42})
+        );
+    }
+    wait_for_balanced_replica_evidence(
+        &admin_database_url,
+        SOURCE_GENERATION,
+        TARGET_CELL,
+        SECOND_TARGET_CELL,
+        &[&source_host.stderr_path],
     );
-    assert_eq!(
-        supplied.outcome,
-        DelegationOutcomeKind::Fulfilled,
-        "{supplied:?}"
-    );
-    assert_eq!(supplied.result.unwrap()["total"], 42);
     assert!(ready.contains_key(&(
         "replica.business.target.0002".to_owned(),
         "slice.business.target.v1".to_owned(),
@@ -1270,10 +1276,7 @@ fn desired_replica_state_supplies_and_releases_pre_enrolled_cells() {
 #[ignore = "requires the approved root Linux gVisor proof environment"]
 fn scale_orchestration_survives_stem_loss_and_resupplies_fresh_capacity() {
     assert_eq!(unsafe { libc::geteuid() }, 0, "proof must run as root");
-    let rootfs_staging = PathBuf::from(
-        std::env::var_os("CADENZA_GVISOR_ROOTFS_STAGING")
-            .expect("CADENZA_GVISOR_ROOTFS_STAGING is required"),
-    );
+    let rootfs_staging = PathBuf::from(required_env("CADENZA_GVISOR_ROOTFS_STAGING"));
     let admin_database_url = required_env("CADENZA_TWO_CELL_ADMIN_DATABASE_URL");
     let runtime_database_url = required_env("CADENZA_TWO_CELL_RUNTIME_DATABASE_URL");
     let convergence_database_url =
@@ -1312,15 +1315,17 @@ fn scale_orchestration_survives_stem_loss_and_resupplies_fresh_capacity() {
         &runtime_password,
     );
     let supply_provider_role = "cadenza_supply_provider_system_proof";
-    let supply_provider_password = "SupplyProviderSystemProofPassword000000001";
+    let supply_provider_password =
+        required_env("CADENZA_TWO_CELL_SUPPLY_PROVIDER_PASSWORD");
     let supply_lifecycle_role = "cadenza_supply_lifecycle_system_proof";
-    let supply_lifecycle_password = "SupplyLifecycleSystemProofPassword00000001";
+    let supply_lifecycle_password =
+        required_env("CADENZA_TWO_CELL_SUPPLY_LIFECYCLE_PASSWORD");
     let supply_provider_database_url = runtime_database_url
         .replace(&runtime_role, supply_provider_role)
-        .replace(&runtime_password, supply_provider_password);
+        .replace(&runtime_password, &supply_provider_password);
     let supply_lifecycle_database_url = runtime_database_url
         .replace(&runtime_role, supply_lifecycle_role)
-        .replace(&runtime_password, supply_lifecycle_password);
+        .replace(&runtime_password, &supply_lifecycle_password);
 
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let temporary = ProofDirectory::new();
@@ -2480,13 +2485,21 @@ fn authority_setup<'a>(
         "stem_recovery_role": stem_recovery_role,
         "stem_recovery_password": stem_recovery_password,
         "actor_assignment_role": ACTOR_ASSIGNMENT_ROLE,
-        "actor_assignment_password": ACTOR_ASSIGNMENT_PASSWORD,
+        "actor_assignment_password": required_env(
+            "CADENZA_TWO_CELL_ACTOR_ASSIGNMENT_PASSWORD"
+        ),
         "actor_hydration_role": ACTOR_HYDRATION_ROLE,
-        "actor_hydration_password": ACTOR_HYDRATION_PASSWORD,
+        "actor_hydration_password": required_env(
+            "CADENZA_TWO_CELL_ACTOR_HYDRATION_PASSWORD"
+        ),
         "actor_commit_role": ACTOR_COMMIT_ROLE,
-        "actor_commit_password": ACTOR_COMMIT_PASSWORD,
+        "actor_commit_password": required_env(
+            "CADENZA_TWO_CELL_ACTOR_COMMIT_PASSWORD"
+        ),
         "actor_outcome_role": ACTOR_OUTCOME_ROLE,
-        "actor_outcome_password": ACTOR_OUTCOME_PASSWORD,
+        "actor_outcome_password": required_env(
+            "CADENZA_TWO_CELL_ACTOR_OUTCOME_PASSWORD"
+        ),
         "authority_mount_key": "mount.authority.two-cell.1",
         "authority_chamber_key": "chamber.authority.two-cell.1",
         "authority_image_digest": digest(b"authority.two-cell.image"),
@@ -2731,10 +2744,22 @@ impl ActorDatabaseCredentials {
                 .replace(runtime_password, password)
         };
         Self {
-            assignment: credential(ACTOR_ASSIGNMENT_ROLE, ACTOR_ASSIGNMENT_PASSWORD),
-            hydration: credential(ACTOR_HYDRATION_ROLE, ACTOR_HYDRATION_PASSWORD),
-            commit: credential(ACTOR_COMMIT_ROLE, ACTOR_COMMIT_PASSWORD),
-            outcome: credential(ACTOR_OUTCOME_ROLE, ACTOR_OUTCOME_PASSWORD),
+            assignment: credential(
+                ACTOR_ASSIGNMENT_ROLE,
+                &required_env("CADENZA_TWO_CELL_ACTOR_ASSIGNMENT_PASSWORD"),
+            ),
+            hydration: credential(
+                ACTOR_HYDRATION_ROLE,
+                &required_env("CADENZA_TWO_CELL_ACTOR_HYDRATION_PASSWORD"),
+            ),
+            commit: credential(
+                ACTOR_COMMIT_ROLE,
+                &required_env("CADENZA_TWO_CELL_ACTOR_COMMIT_PASSWORD"),
+            ),
+            outcome: credential(
+                ACTOR_OUTCOME_ROLE,
+                &required_env("CADENZA_TWO_CELL_ACTOR_OUTCOME_PASSWORD"),
+            ),
         }
     }
 }
@@ -3740,12 +3765,53 @@ fn wait_for_process(child: &mut Child, label: &str) {
 }
 
 fn required_env(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("{name} is required"))
+    proof_config()
+        .get(name)
+        .unwrap_or_else(|| panic!("{name} is required in {PROOF_CONFIG_ENV}"))
+        .clone()
 }
 
 fn proof_convergence_timeout() -> Duration {
-    let value = std::env::var("CADENZA_PROOF_CONVERGENCE_TIMEOUT_SECONDS").ok();
-    parse_proof_convergence_timeout(value.as_deref())
+    let value = proof_config()
+        .get("CADENZA_PROOF_CONVERGENCE_TIMEOUT_SECONDS")
+        .map(String::as_str);
+    parse_proof_convergence_timeout(value)
+}
+
+fn proof_config() -> &'static BTreeMap<String, String> {
+    static CONFIG: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    CONFIG.get_or_init(|| {
+        let path = PathBuf::from(
+            std::env::var_os(PROOF_CONFIG_ENV)
+                .unwrap_or_else(|| panic!("{PROOF_CONFIG_ENV} is required")),
+        );
+        let metadata = fs::symlink_metadata(&path)
+            .unwrap_or_else(|error| panic!("cannot inspect {PROOF_CONFIG_ENV}: {error}"));
+        assert!(
+            metadata.file_type().is_file() && !metadata.file_type().is_symlink(),
+            "{PROOF_CONFIG_ENV} must identify a regular non-symlink file"
+        );
+        assert_eq!(
+            metadata.mode() & 0o077,
+            0,
+            "{PROOF_CONFIG_ENV} must not be accessible by group or other"
+        );
+        assert_eq!(
+            metadata.uid(),
+            unsafe { libc::geteuid() },
+            "{PROOF_CONFIG_ENV} must be owned by the proof process identity"
+        );
+        let values: BTreeMap<String, String> =
+            serde_json::from_slice(&fs::read(&path).unwrap_or_else(|error| {
+                panic!("cannot read {PROOF_CONFIG_ENV}: {error}")
+            }))
+            .unwrap_or_else(|error| panic!("{PROOF_CONFIG_ENV} is invalid: {error}"));
+        assert!(
+            values.values().all(|value| !value.is_empty()),
+            "{PROOF_CONFIG_ENV} cannot contain empty values"
+        );
+        values
+    })
 }
 
 fn parse_proof_convergence_timeout(value: Option<&str>) -> Duration {
@@ -3964,6 +4030,65 @@ fn assert_ledger_generation_event(
     assert!(
         count > 0,
         "generation {cell_generation_key} omitted durable {event_type} evidence"
+    );
+}
+
+fn wait_for_balanced_replica_evidence(
+    database_url: &str,
+    source_cell_generation_key: &str,
+    first_target_cell_key: &str,
+    second_target_cell_key: &str,
+    diagnostics: &[&Path],
+) {
+    let deadline = std::time::Instant::now() + proof_convergence_timeout();
+    while std::time::Instant::now() < deadline {
+        let rows = Client::connect(database_url, NoTls)
+            .unwrap()
+            .query(
+                "SELECT record->'authority'->>'target_cell_key',
+                        count(*)::bigint,
+                        count(DISTINCT record->'authority'->>'route_member_key')::bigint
+                 FROM cadenza_execution.execution_evidence_record
+                 WHERE environment_key = $1
+                   AND cell_generation_key = $2
+                   AND event_type = 'distribution.completed'
+                   AND record->'authority'->>'operation' = 'delegate'
+                   AND record->'authority'->>'target_cell_key' IN ($3, $4)
+                 GROUP BY record->'authority'->>'target_cell_key'",
+                &[
+                    &ENVIRONMENT,
+                    &source_cell_generation_key,
+                    &first_target_cell_key,
+                    &second_target_cell_key,
+                ],
+            )
+            .unwrap();
+        let counts = rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.get::<_, String>(0),
+                    (row.get::<_, i64>(1), row.get::<_, i64>(2)),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        if [first_target_cell_key, second_target_cell_key]
+            .iter()
+            .all(|cell_key| {
+                counts
+                    .get(*cell_key)
+                    .is_some_and(|(executions, route_members)| {
+                        *executions >= 2 && *route_members == 1
+                    })
+            })
+        {
+            return;
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+    panic!(
+        "source generation {source_cell_generation_key} did not durably prove balanced execution across {first_target_cell_key} and {second_target_cell_key}: {}",
+        read_diagnostics(diagnostics)
     );
 }
 

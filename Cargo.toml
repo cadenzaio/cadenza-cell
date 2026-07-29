@@ -1,6 +1,6 @@
 [package]
 name = "cadenza-cell"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 edition = "2021"
 rust-version = "1.97"
 description = "Trusted containment and chamber hosting substrate for Cadenza"
@@ -18,7 +18,7 @@ include = [
 
 [dependencies]
 base64 = "0.22"
-cadenza-chamber = { version = "0.1.0-rc.1", path = "../cadenza-chamber" }
+cadenza-chamber = { version = "0.1.0-rc.2", path = "../cadenza-chamber" }
 ed25519-dalek = { version = "2.2", default-features = false, features = ["pkcs8", "std", "zeroize"] }
 fallible-iterator = "0.2"
 getrandom = "0.3"

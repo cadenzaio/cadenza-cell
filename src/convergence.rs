@@ -172,14 +172,11 @@ pub enum ConvergenceAuthority {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalMemberState {
-    Absent,
     GrantPending,
-    Preparing,
     Materializing,
     Ready,
     Draining,
     Stopped,
-    FailedWaitingRetry,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,12 +199,6 @@ pub struct LocalGenerationObservation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RetryDeadline {
-    pub attempt: u32,
-    pub retry_at_unix_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalMemberInventory {
     pub replica_key: String,
     pub unit_key: String,
@@ -223,7 +214,6 @@ pub struct LocalMemberInventory {
     pub activation_grant_key: Option<String>,
     pub projection_acknowledged: bool,
     pub residency: Option<LocalResidencyObservation>,
-    pub retry: Option<RetryDeadline>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,8 +310,21 @@ pub enum ConvergenceEffect {
     StopMember {
         chamber_key: String,
     },
-    Wait {
-        until_unix_ms: u64,
+    CancelPendingActivation {
+        replica_key: String,
+        assignment_epoch: u64,
+        slice_key: String,
+    },
+    CancelPreparedActivation {
+        replica_key: String,
+        assignment_epoch: u64,
+        slice_key: String,
+        chamber_key: String,
+    },
+    ForgetStoppedMember {
+        replica_key: String,
+        assignment_epoch: u64,
+        slice_key: String,
     },
 }
 
@@ -447,21 +450,7 @@ impl CellConvergenceEngine {
             return Ok(Some(effect));
         }
 
-        if let Some(retry_at) = next_retry_deadline(inventory, now_unix_ms) {
-            return Ok(Some(ConvergenceEffect::Wait {
-                until_unix_ms: retry_at,
-            }));
-        }
-
         Ok(None)
-    }
-}
-
-pub fn retry_delay_ms(attempt: u32) -> u64 {
-    match attempt {
-        0 => 250,
-        1 => 1_000,
-        _ => 5_000,
     }
 }
 
@@ -531,7 +520,7 @@ fn logical_local_match(local: &LocalMemberInventory, desired: &DesiredMember) ->
 fn materialization_effect(
     inventory: &LocalRuntimeInventory,
     desired: &[DesiredMember],
-    now_unix_ms: u64,
+    _now_unix_ms: u64,
 ) -> Result<Option<ConvergenceEffect>, CellError> {
     for member in desired {
         let local = inventory
@@ -543,16 +532,8 @@ fn materialization_effect(
                 member: member.clone(),
             }));
         };
-        if local.state == LocalMemberState::FailedWaitingRetry {
-            if local.retry.is_none() {
-                return Err(invalid("failed member is missing retry state"));
-            }
-            if retry_pending(local, now_unix_ms) {
-                continue;
-            }
-        }
         match local.state {
-            LocalMemberState::Absent | LocalMemberState::GrantPending => {
+            LocalMemberState::GrantPending => {
                 if let Some(grant) = &local.activation_grant_key {
                     return Ok(Some(ConvergenceEffect::PrepareMember {
                         member: member.clone(),
@@ -563,14 +544,7 @@ fn materialization_effect(
                     member: member.clone(),
                 }));
             }
-            LocalMemberState::Preparing => {
-                let grant = required(&local.activation_grant_key, "activation grant")?;
-                return Ok(Some(ConvergenceEffect::PrepareMember {
-                    member: member.clone(),
-                    activation_grant_key: grant.clone(),
-                }));
-            }
-            LocalMemberState::Materializing | LocalMemberState::FailedWaitingRetry => {
+            LocalMemberState::Materializing => {
                 if local.residency.as_ref().map(|residency| residency.status)
                     != Some(ResidencyStatus::Materializing)
                 {
@@ -634,16 +608,13 @@ fn current_residency_effect(
 fn withdrawal_effect(
     inventory: &LocalRuntimeInventory,
     desired: &[DesiredMember],
-    now_unix_ms: u64,
+    _now_unix_ms: u64,
 ) -> Result<Option<ConvergenceEffect>, CellError> {
     for local in inventory.members.iter().filter(|local| {
         !desired
             .iter()
             .any(|member| logical_local_match(local, member))
     }) {
-        if retry_pending(local, now_unix_ms) {
-            continue;
-        }
         match local.state {
             LocalMemberState::Ready => {
                 if local.residency.as_ref().map(|residency| residency.status)
@@ -671,16 +642,13 @@ fn withdrawal_effect(
                 {
                     return Ok(Some(residency_effect(local, ResidencyStatus::Stopped)?));
                 }
+                return Ok(Some(forget_stopped_effect(local)));
             }
-            LocalMemberState::Absent | LocalMemberState::GrantPending => {}
-            LocalMemberState::Preparing
-            | LocalMemberState::Materializing
-            | LocalMemberState::FailedWaitingRetry => {
-                if let Some(chamber_key) = &local.chamber_key {
-                    return Ok(Some(ConvergenceEffect::StopMember {
-                        chamber_key: chamber_key.clone(),
-                    }));
-                }
+            LocalMemberState::GrantPending => {
+                return Ok(Some(cancel_pending_effect(local)));
+            }
+            LocalMemberState::Materializing => {
+                return Ok(Some(cancel_prepared_effect(local)?));
             }
         }
     }
@@ -690,7 +658,7 @@ fn withdrawal_effect(
 fn replacement_retirement_effect(
     inventory: &LocalRuntimeInventory,
     desired: &[DesiredMember],
-    now_unix_ms: u64,
+    _now_unix_ms: u64,
 ) -> Result<Option<ConvergenceEffect>, CellError> {
     for local in inventory.members.iter().filter(|local| {
         desired
@@ -700,9 +668,6 @@ fn replacement_retirement_effect(
                 .iter()
                 .any(|member| exact_local_match(local, member))
     }) {
-        if retry_pending(local, now_unix_ms) {
-            continue;
-        }
         let successor_ready = desired
             .iter()
             .filter(|member| logical_local_match(local, member))
@@ -737,26 +702,50 @@ fn replacement_retirement_effect(
                         .clone(),
                 }));
             }
-            LocalMemberState::Preparing
-            | LocalMemberState::Materializing
-            | LocalMemberState::FailedWaitingRetry => {
-                if let Some(chamber_key) = &local.chamber_key {
-                    return Ok(Some(ConvergenceEffect::StopMember {
-                        chamber_key: chamber_key.clone(),
-                    }));
-                }
+            LocalMemberState::GrantPending => {
+                return Ok(Some(cancel_pending_effect(local)));
             }
-            LocalMemberState::Absent | LocalMemberState::GrantPending => {}
+            LocalMemberState::Materializing => {
+                return Ok(Some(cancel_prepared_effect(local)?));
+            }
             LocalMemberState::Stopped => {
                 if local.residency.as_ref().map(|residency| residency.status)
                     != Some(ResidencyStatus::Stopped)
                 {
                     return Ok(Some(residency_effect(local, ResidencyStatus::Stopped)?));
                 }
+                return Ok(Some(forget_stopped_effect(local)));
             }
         }
     }
     Ok(None)
+}
+
+fn cancel_pending_effect(local: &LocalMemberInventory) -> ConvergenceEffect {
+    ConvergenceEffect::CancelPendingActivation {
+        replica_key: local.replica_key.clone(),
+        assignment_epoch: local.assignment_epoch,
+        slice_key: local.slice_key.clone(),
+    }
+}
+
+fn cancel_prepared_effect(
+    local: &LocalMemberInventory,
+) -> Result<ConvergenceEffect, CellError> {
+    Ok(ConvergenceEffect::CancelPreparedActivation {
+        replica_key: local.replica_key.clone(),
+        assignment_epoch: local.assignment_epoch,
+        slice_key: local.slice_key.clone(),
+        chamber_key: required(&local.chamber_key, "prepared chamber identity")?.clone(),
+    })
+}
+
+fn forget_stopped_effect(local: &LocalMemberInventory) -> ConvergenceEffect {
+    ConvergenceEffect::ForgetStoppedMember {
+        replica_key: local.replica_key.clone(),
+        assignment_epoch: local.assignment_epoch,
+        slice_key: local.slice_key.clone(),
+    }
 }
 
 fn residency_effect(
@@ -885,9 +874,7 @@ fn occupied_slots(members: &[LocalMemberInventory]) -> Result<u64, CellError> {
         member.chamber_key.is_some()
             && !matches!(
                 member.state,
-                LocalMemberState::Absent
-                    | LocalMemberState::GrantPending
-                    | LocalMemberState::Stopped
+                LocalMemberState::GrantPending | LocalMemberState::Stopped
             )
     }) {
         if let Some(slot_cost) = replicas.insert(&member.replica_key, member.slot_cost) {
@@ -1096,27 +1083,6 @@ fn validate_identity(
         ));
     }
     Ok(())
-}
-
-fn retry_pending(member: &LocalMemberInventory, now_unix_ms: u64) -> bool {
-    member.state == LocalMemberState::FailedWaitingRetry
-        && member
-            .retry
-            .as_ref()
-            .is_some_and(|retry| retry.retry_at_unix_ms > now_unix_ms)
-}
-
-fn next_retry_deadline(
-    inventory: &LocalRuntimeInventory,
-    now_unix_ms: u64,
-) -> Option<u64> {
-    inventory
-        .members
-        .iter()
-        .filter(|member| retry_pending(member, now_unix_ms))
-        .filter_map(|member| member.retry.as_ref())
-        .map(|retry| retry.retry_at_unix_ms)
-        .min()
 }
 
 fn digest_value(value: &Value, subject: &str) -> Result<String, CellError> {

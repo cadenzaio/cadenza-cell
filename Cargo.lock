@@ -123,7 +123,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "cadenza-cell"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "base64",
  "cadenza-chamber",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "cadenza-chamber"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "base64",
  "ed25519-dalek",

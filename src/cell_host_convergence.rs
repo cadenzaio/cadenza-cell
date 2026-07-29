@@ -68,16 +68,15 @@ impl CellHostConvergenceRuntime {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.inventory.members.iter().all(|member| {
-            matches!(
-                member.state,
-                LocalMemberState::Absent | LocalMemberState::Stopped
-            ) && member.chamber_key.is_none()
-        }) && self
-            .inventory
-            .installed_routes
-            .as_ref()
-            .is_none_or(|routes| routes.routed_members.is_empty())
+        self.inventory.members.is_empty()
+            && self.pending_activation_requests.is_empty()
+            && self.grants.is_empty()
+            && self.prepared.is_empty()
+            && self
+                .inventory
+                .installed_routes
+                .as_ref()
+                .is_none_or(|routes| routes.routed_members.is_empty())
     }
 
     pub(crate) fn generation_effect(
@@ -185,6 +184,15 @@ impl CellHostConvergenceRuntime {
             }
             ConvergenceEffect::RequestActivationGrant { member } => {
                 let basis_key = activation_request_basis_key(&member)?;
+                let local = self.ensure_member(&member);
+                if local.state != LocalMemberState::GrantPending
+                    || local.chamber_key.is_some()
+                    || local.activation_grant_key.is_some()
+                {
+                    return Err(invalid(
+                        "activation request requires pending local custody",
+                    ));
+                }
                 if self
                     .pending_activation_requests
                     .get(&basis_key)
@@ -223,7 +231,6 @@ impl CellHostConvergenceRuntime {
                     },
                 );
                 let local = self.ensure_member(&member);
-                local.state = LocalMemberState::GrantPending;
                 local.activation_grant_key = Some(grant_key);
             }
             ConvergenceEffect::PrepareMember {
@@ -396,7 +403,6 @@ impl CellHostConvergenceRuntime {
                     local.image_epoch = None;
                     local.activation_grant_key = None;
                     local.projection_acknowledged = false;
-                    local.retry = None;
                 }
             }
             ConvergenceEffect::InstallRouteCatalog {
@@ -439,7 +445,108 @@ impl CellHostConvergenceRuntime {
                 self.member_by_chamber_mut(&chamber_key)?.state =
                     LocalMemberState::Stopped;
             }
-            ConvergenceEffect::Wait { .. } => {}
+            ConvergenceEffect::CancelPendingActivation {
+                replica_key,
+                assignment_epoch,
+                slice_key,
+            } => {
+                let index =
+                    self.member_index(&replica_key, assignment_epoch, &slice_key)?;
+                let member = &self.inventory.members[index];
+                if member.state != LocalMemberState::GrantPending
+                    || member.chamber_key.is_some()
+                {
+                    return Err(invalid(
+                        "pending activation cancellation custody differs",
+                    ));
+                }
+                let basis_key = local_activation_request_basis_key(member)?;
+                let grant_key = member.activation_grant_key.clone();
+                if grant_key
+                    .as_ref()
+                    .is_some_and(|grant_key| !self.grants.contains_key(grant_key))
+                {
+                    return Err(invalid(
+                        "pending activation cancellation omitted its issued grant",
+                    ));
+                }
+                self.pending_activation_requests.remove(&basis_key);
+                if let Some(grant_key) = grant_key {
+                    self.grants.remove(&grant_key);
+                }
+                self.inventory.members.remove(index);
+            }
+            ConvergenceEffect::CancelPreparedActivation {
+                replica_key,
+                assignment_epoch,
+                slice_key,
+                chamber_key,
+            } => {
+                let index =
+                    self.member_index(&replica_key, assignment_epoch, &slice_key)?;
+                let member = &self.inventory.members[index];
+                if member.state != LocalMemberState::Materializing
+                    || member.chamber_key.as_deref() != Some(chamber_key.as_str())
+                {
+                    return Err(invalid(
+                        "prepared activation cancellation custody differs",
+                    ));
+                }
+                let basis_key = local_activation_request_basis_key(member)?;
+                let grant_key = member
+                    .activation_grant_key
+                    .clone()
+                    .ok_or_else(|| invalid("prepared activation omitted its grant"))?;
+                if !self.grants.contains_key(&grant_key) {
+                    return Err(invalid(
+                        "prepared activation cancellation omitted its issued grant",
+                    ));
+                }
+                self.prepared
+                    .get_mut(&chamber_key)
+                    .ok_or_else(|| {
+                        invalid("prepared activation cancellation omitted custody")
+                    })?
+                    .cancel()?;
+                self.prepared.remove(&chamber_key);
+                self.pending_activation_requests.remove(&basis_key);
+                self.grants.remove(&grant_key);
+                self.inventory.members.remove(index);
+            }
+            ConvergenceEffect::ForgetStoppedMember {
+                replica_key,
+                assignment_epoch,
+                slice_key,
+            } => {
+                let index =
+                    self.member_index(&replica_key, assignment_epoch, &slice_key)?;
+                let member = &self.inventory.members[index];
+                let routed =
+                    self.inventory
+                        .installed_routes
+                        .as_ref()
+                        .is_some_and(|routes| {
+                            routes.routed_members.contains(&(
+                                replica_key.clone(),
+                                assignment_epoch,
+                                slice_key.clone(),
+                            ))
+                        });
+                if member.state != LocalMemberState::Stopped
+                    || member.chamber_key.is_some()
+                    || member.activation_grant_key.is_some()
+                    || member.residency.as_ref().map(|value| value.status)
+                        != Some(ResidencyStatus::Stopped)
+                    || routed
+                {
+                    return Err(invalid("stopped member still retains local custody"));
+                }
+                let basis_key = local_activation_request_basis_key(member)?;
+                if self.pending_activation_requests.contains_key(&basis_key) {
+                    return Err(invalid("stopped member retains an activation request"));
+                }
+                self.inventory.members.remove(index);
+            }
         }
         Ok(())
     }
@@ -464,14 +571,13 @@ impl CellHostConvergenceRuntime {
             slice_key: member.slice_key.clone(),
             slot_cost: member.slot_cost,
             source_basis_digest: member.source_basis_digest.clone(),
-            state: LocalMemberState::Absent,
+            state: LocalMemberState::GrantPending,
             chamber_key: None,
             image_digest: None,
             image_epoch: None,
             activation_grant_key: None,
             projection_acknowledged: false,
             residency: None,
-            retry: None,
         });
         self.inventory
             .members
@@ -488,6 +594,23 @@ impl CellHostConvergenceRuntime {
             .iter_mut()
             .find(|member| member.chamber_key.as_deref() == Some(chamber_key))
             .ok_or_else(|| invalid("chamber effect omitted local member custody"))
+    }
+
+    fn member_index(
+        &self,
+        replica_key: &str,
+        assignment_epoch: u64,
+        slice_key: &str,
+    ) -> Result<usize, CellError> {
+        self.inventory
+            .members
+            .iter()
+            .position(|member| {
+                member.replica_key == replica_key
+                    && member.assignment_epoch == assignment_epoch
+                    && member.slice_key == slice_key
+            })
+            .ok_or_else(|| invalid("convergence effect omitted local member custody"))
     }
 }
 
@@ -550,14 +673,38 @@ fn promote_authority_mount(
 fn activation_request_basis_key(
     member: &crate::DesiredMember,
 ) -> Result<String, CellError> {
-    let suffix = member
-        .source_basis_digest
+    activation_request_basis(
+        &member.replica_key,
+        member.assignment_epoch,
+        &member.slice_key,
+        &member.source_basis_digest,
+    )
+}
+
+fn local_activation_request_basis_key(
+    member: &LocalMemberInventory,
+) -> Result<String, CellError> {
+    activation_request_basis(
+        &member.replica_key,
+        member.assignment_epoch,
+        &member.slice_key,
+        &member.source_basis_digest,
+    )
+}
+
+fn activation_request_basis(
+    replica_key: &str,
+    assignment_epoch: u64,
+    slice_key: &str,
+    source_basis_digest: &str,
+) -> Result<String, CellError> {
+    let suffix = source_basis_digest
         .strip_prefix("sha256:")
         .filter(|value| value.len() == 64)
         .ok_or_else(|| invalid("member source-basis digest is invalid"))?;
     Ok(format!(
         "activation.{}.{}.{}.{}",
-        member.replica_key, member.slice_key, member.assignment_epoch, suffix
+        replica_key, slice_key, assignment_epoch, suffix
     ))
 }
 
@@ -571,7 +718,7 @@ fn residency_status(status: ResidencyStatus) -> &'static str {
 }
 
 fn reset_member_for_activation(member: &mut LocalMemberInventory) {
-    member.state = LocalMemberState::Absent;
+    member.state = LocalMemberState::GrantPending;
     member.chamber_key = None;
     member.image_digest = None;
     member.image_epoch = None;
@@ -582,4 +729,41 @@ fn reset_member_for_activation(member: &mut LocalMemberInventory) {
 
 fn invalid(message: impl Into<String>) -> CellError {
     CellError::new(crate::CellFailureCode::HostAuthorityInvalid, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn generation() -> CellGenerationIdentity {
+        CellGenerationIdentity {
+            environment_key: "environment.test".to_owned(),
+            cell_key: "cell.test".to_owned(),
+            cell_generation_key: "cell-generation.test.0001".to_owned(),
+        }
+    }
+
+    #[test]
+    fn lifecycle_transition_rejects_hidden_activation_request_custody() {
+        let mut runtime = CellHostConvergenceRuntime::new(&generation());
+        assert!(runtime.is_empty());
+        runtime.pending_activation_requests.insert(
+            "activation.test".to_owned(),
+            ActivationIssueRequest {
+                request_key: "request.activation.test".to_owned(),
+                environment_key: "environment.test".to_owned(),
+                cell_key: "cell.test".to_owned(),
+                cell_generation_key: "cell-generation.test.0001".to_owned(),
+                replica_key: "replica.test".to_owned(),
+                assignment_epoch: 1,
+                slice_key: "slice.test".to_owned(),
+                deadline_unix_ms: 10_000,
+            },
+        );
+
+        assert!(!runtime.is_empty());
+        assert!(runtime
+            .generation_effect(crate::CellGenerationLifecycle::Draining, 4, 2,)
+            .is_err());
+    }
 }

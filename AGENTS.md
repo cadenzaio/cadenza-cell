@@ -15,10 +15,10 @@ It does not own primitive semantics, database or durable placement/actor authori
 - `../docs/cadenza-language-runtime-contract.md`
 - `../docs/decisions/2026-07-13-trusted-cell-first-activation.md`
 - `../docs/agent-harness/exec-plans/completed/2026-07-13-trusted-cell-first-activation-design.md`
-- `../docs/agent-harness/exec-plans/active/2026-07-14-multi-cell-static-placement-design.md`
+- `../docs/agent-harness/exec-plans/completed/2026-07-14-multi-cell-static-placement-design.md`
 - `../docs/contracts/cell-peer-transport/v0.md`
 - `../docs/contracts/actor-distribution/v1.md`
-- `../docs/agent-harness/exec-plans/active/2026-07-20-distributed-actor-lifecycle-sprint-8-design.md`
+- `../docs/agent-harness/exec-plans/completed/2026-07-20-distributed-actor-lifecycle-sprint-8-design.md`
 - `../cadenza-chamber/contracts/v0.md`
 
 ## Commands

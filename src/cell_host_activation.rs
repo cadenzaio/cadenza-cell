@@ -683,6 +683,10 @@ impl PreparedMemberActivation {
         residency = transport_identity.sign_replica_member_residency(residency)?;
         Ok((self.record, control, residency))
     }
+
+    pub(crate) fn cancel(&mut self) -> Result<(), CellError> {
+        self.client.stop_with_host(&mut self.host)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

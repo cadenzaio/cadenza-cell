@@ -11,7 +11,7 @@ use cadenza_cell::{
     DistributionAuthorityReader, DistributionCell, DistributionExecutionEvidence,
     DistributionExecutionEvidenceSink, HostMetaAuthority, PeerRouteTransport,
     ReplicaDistributionProjection, RouteDecision, RouteMember, RouteMemberBinding,
-    RouteSelection, RuntimeSliceProjection,
+    RouteRejection, RouteSelection, RuntimeSliceProjection,
 };
 use cadenza_chamber::{
     ActorExecutionAncestry, ActorMutationCommitOutcome, ActorMutationCommitRequest,
@@ -807,22 +807,26 @@ fn authority_refresh_groups_target_replicas_and_separates_signal_slices() {
             control("chamber.business.source.1", &events, &source_projections),
         )
         .unwrap();
+    let first_target = remote_member(
+        "replica.remote.business.0001",
+        "slice.business.target",
+        ChamberLane::Business,
+        "task",
+        "task.calculate-total",
+    );
+    let mut second_target = remote_member(
+        "replica.remote.business.0002",
+        "slice.business.target",
+        ChamberLane::Business,
+        "task",
+        "task.calculate-total",
+    );
+    second_target.cell_key = "cell.remote.standard.2".to_owned();
+    second_target.cell_generation_key = "cell-generation.remote.standard.0002".to_owned();
     let reader = RouteAuthority {
         members: vec![
-            remote_member(
-                "replica.remote.business.0001",
-                "slice.business.target",
-                ChamberLane::Business,
-                "task",
-                "task.calculate-total",
-            ),
-            remote_member(
-                "replica.remote.business.0002",
-                "slice.business.target",
-                ChamberLane::Business,
-                "task",
-                "task.calculate-total",
-            ),
+            first_target,
+            second_target,
             remote_member(
                 "replica.remote.audit.0001",
                 "slice.meta.audit",
@@ -874,6 +878,68 @@ fn authority_refresh_groups_target_replicas_and_separates_signal_slices() {
         projection.routes_by_signal["business.order.created"][0].route_group_key,
         projection.routes_by_signal["business.order.created"][1].route_group_key
     );
+    let candidates = projection.routes_by_target["task.calculate-total"]
+        .candidate_route_member_keys
+        .clone();
+    let mut resolved = candidates
+        .iter()
+        .map(|candidate| {
+            orchestrator
+                .authority()
+                .validate_target_selection(
+                    "cell-generation.local.control.0001",
+                    "chamber.business.source.1",
+                    projection.projection_revision,
+                    "task.calculate-total",
+                    1,
+                    candidate,
+                )
+                .unwrap()
+        })
+        .map(|decision| {
+            (
+                decision.replica_key,
+                decision.target_cell_key,
+                decision.target_chamber_key,
+            )
+        })
+        .collect::<Vec<_>>();
+    resolved.sort();
+    assert_eq!(
+        resolved
+            .iter()
+            .map(|(replica, cell, _)| (replica.as_str(), cell.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("replica.remote.business.0001", "cell.remote.standard.1"),
+            ("replica.remote.business.0002", "cell.remote.standard.2"),
+        ]
+    );
+    assert_ne!(resolved[0].2, resolved[1].2);
+
+    orchestrator
+        .set_target_route(
+            "task.calculate-total",
+            DirectRouteGroup {
+                route_group_key: "route.target.calculate-total".to_owned(),
+                candidate_route_member_keys: vec![candidates[0].clone()],
+                selection: RouteSelection::SingleFixed,
+                route_epoch: 2,
+            },
+        )
+        .unwrap();
+    let replacement = source_projections.borrow().last().unwrap().clone();
+    assert!(matches!(
+        orchestrator.authority().validate_target_selection(
+            "cell-generation.local.control.0001",
+            "chamber.business.source.1",
+            replacement.projection_revision,
+            "task.calculate-total",
+            2,
+            &candidates[1],
+        ),
+        Err(RouteRejection::StaleRoute)
+    ));
 }
 
 #[test]

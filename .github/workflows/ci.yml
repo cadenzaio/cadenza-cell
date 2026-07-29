@@ -18,17 +18,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cadenzaio/cadenza-chamber
-          ref: v0.1.0-rc.1
+          ref: c22d34ccb6a10f3fc1f89e416be8ee5e770089cd
           path: cadenza-chamber
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cadenzaio/cadenza
-          ref: v4.0.0-rc.1
+          ref: a4384818a777d4ff85341bbe5d91d1c9c8c12ee3
           path: cadenza
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cadenzaio/cadenza-environment
-          ref: v0.1.0-rc.1
+          ref: 96054f583e41df9341a219955c7e1c19acb63c13
           path: cadenza-environment
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:

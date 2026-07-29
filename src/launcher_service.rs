@@ -467,6 +467,9 @@ fn receive_packet(fd: RawFd, maximum_bytes: usize) -> Result<ReceivedPacket, Cel
     if received < 0 {
         return Err(io_failure("receive launcher request"));
     }
+    // Adopt transferred descriptors before any fallible packet validation so
+    // every rejection path closes the privileged launcher's received copies.
+    let descriptors = receive_descriptors(&message)?;
     if message.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
         return Err(protocol_invalid("launcher request exceeded its bound"));
     }
@@ -483,7 +486,6 @@ fn receive_packet(fd: RawFd, maximum_bytes: usize) -> Result<ReceivedPacket, Cel
     let command = serde_json::from_value(value).map_err(|error| {
         protocol_invalid(format!("launcher request contract is invalid: {error}"))
     })?;
-    let descriptors = receive_descriptors(&message)?;
     Ok(ReceivedPacket {
         command,
         descriptors,
@@ -496,10 +498,7 @@ fn receive_descriptors(message: &libc::msghdr) -> Result<Vec<OwnedFd>, CellError
         return Ok(Vec::new());
     }
     let header = unsafe { &*first };
-    if header.cmsg_level != libc::SOL_SOCKET
-        || header.cmsg_type != libc::SCM_RIGHTS
-        || !unsafe { libc::CMSG_NXTHDR(message, first) }.is_null()
-    {
+    if header.cmsg_level != libc::SOL_SOCKET || header.cmsg_type != libc::SCM_RIGHTS {
         return Err(protocol_invalid(
             "launcher descriptor control message is invalid",
         ));
@@ -508,25 +507,38 @@ fn receive_descriptors(message: &libc::msghdr) -> Result<Vec<OwnedFd>, CellError
     let data_bytes = header.cmsg_len.checked_sub(header_bytes).ok_or_else(|| {
         protocol_invalid("launcher descriptor control message is invalid")
     })?;
+    let control_end = (message.msg_control as usize)
+        .checked_add(message.msg_controllen)
+        .ok_or_else(|| {
+            protocol_invalid("launcher descriptor control message is invalid")
+        })?;
+    let data_start = unsafe { libc::CMSG_DATA(first) } as usize;
+    let available_bytes = control_end.checked_sub(data_start).ok_or_else(|| {
+        protocol_invalid("launcher descriptor control message is invalid")
+    })?;
+    let readable_bytes = data_bytes.min(available_bytes);
+    let readable_count = readable_bytes / mem::size_of::<RawFd>();
+    let descriptors = unsafe {
+        std::slice::from_raw_parts(libc::CMSG_DATA(first).cast::<RawFd>(), readable_count)
+    };
+    if descriptors.iter().any(|descriptor| *descriptor < 0) {
+        return Err(protocol_invalid("launcher descriptor is invalid"));
+    }
+    let owned = descriptors
+        .iter()
+        .map(|descriptor| unsafe { OwnedFd::from_raw_fd(*descriptor) })
+        .collect::<Vec<_>>();
     if data_bytes == 0
+        || data_bytes != readable_bytes
         || data_bytes % mem::size_of::<RawFd>() != 0
-        || data_bytes / mem::size_of::<RawFd>() > 2
+        || owned.len() > 2
+        || !unsafe { libc::CMSG_NXTHDR(message, first) }.is_null()
     {
         return Err(protocol_invalid(
             "launcher descriptor control message is invalid",
         ));
     }
-    let count = data_bytes / mem::size_of::<RawFd>();
-    let descriptors = unsafe {
-        std::slice::from_raw_parts(libc::CMSG_DATA(first).cast::<RawFd>(), count)
-    };
-    if descriptors.iter().any(|descriptor| *descriptor < 0) {
-        return Err(protocol_invalid("launcher descriptor is invalid"));
-    }
-    Ok(descriptors
-        .iter()
-        .map(|descriptor| unsafe { OwnedFd::from_raw_fd(*descriptor) })
-        .collect())
+    Ok(owned)
 }
 
 fn send_response(fd: RawFd, response: &LauncherResponse) -> Result<(), CellError> {
@@ -915,4 +927,79 @@ fn denied(message: impl Into<String>) -> CellError {
 
 fn unavailable(message: impl Into<String>) -> CellError {
     CellError::new(CellFailureCode::LauncherUnavailable, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    use super::*;
+
+    #[test]
+    fn malformed_packet_closes_transferred_descriptors() {
+        let mut sockets = [0_i32; 2];
+        assert_eq!(
+            unsafe {
+                libc::socketpair(
+                    libc::AF_UNIX,
+                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
+                    0,
+                    sockets.as_mut_ptr(),
+                )
+            },
+            0
+        );
+        let sender = unsafe { OwnedFd::from_raw_fd(sockets[0]) };
+        let receiver = unsafe { OwnedFd::from_raw_fd(sockets[1]) };
+        let mut pipe = [0_i32; 2];
+        assert_eq!(
+            unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) },
+            0
+        );
+        let read_end = unsafe { OwnedFd::from_raw_fd(pipe[0]) };
+        let write_end = unsafe { OwnedFd::from_raw_fd(pipe[1]) };
+
+        send_test_packet(sender.as_raw_fd(), b"{", write_end.as_raw_fd());
+        drop(write_end);
+
+        let error = match receive_packet(receiver.as_raw_fd(), 64) {
+            Ok(_) => panic!("malformed launcher packet was accepted"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, CellFailureCode::LauncherProtocolInvalid);
+
+        let mut byte = 0_u8;
+        assert_eq!(
+            unsafe { libc::read(read_end.as_raw_fd(), (&mut byte as *mut u8).cast(), 1) },
+            0,
+            "the rejected packet retained its transferred descriptor"
+        );
+    }
+
+    fn send_test_packet(socket: RawFd, payload: &[u8], descriptor: RawFd) {
+        let mut iov = libc::iovec {
+            iov_base: payload.as_ptr().cast_mut().cast(),
+            iov_len: payload.len(),
+        };
+        let descriptor_bytes = mem::size_of::<RawFd>();
+        let mut control =
+            vec![0_u8; unsafe { libc::CMSG_SPACE(descriptor_bytes as u32) as usize }];
+        let mut message: libc::msghdr = unsafe { mem::zeroed() };
+        message.msg_iov = &mut iov;
+        message.msg_iovlen = 1;
+        message.msg_control = control.as_mut_ptr().cast();
+        message.msg_controllen = control.len();
+        let header = unsafe { libc::CMSG_FIRSTHDR(&message) };
+        assert!(!header.is_null());
+        unsafe {
+            (*header).cmsg_level = libc::SOL_SOCKET;
+            (*header).cmsg_type = libc::SCM_RIGHTS;
+            (*header).cmsg_len = libc::CMSG_LEN(descriptor_bytes as u32) as usize;
+            std::ptr::write(libc::CMSG_DATA(header).cast::<RawFd>(), descriptor);
+        }
+        assert_eq!(
+            unsafe { libc::sendmsg(socket, &message, libc::MSG_NOSIGNAL) },
+            isize::try_from(payload.len()).unwrap()
+        );
+    }
 }
